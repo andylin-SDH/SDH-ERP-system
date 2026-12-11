@@ -1,4 +1,4 @@
-/** B2B 發票金額。光貿 DetailVat：0 未稅、1 含稅。金額四捨五入至整數元。 */
+/** B2B 發票金額。光貿 DetailVat：0 未稅、1 含稅。品項小計保留數量×單價；銷售額、稅額、總計才四捨五入至整數元。 */
 
 export type B2bTaxKind = "taxable" | "zero" | "exempt";
 export type B2bPriceMode = "untaxed" | "taxed";
@@ -33,6 +33,13 @@ function roundMoney(n: number): number {
   return Math.round(n);
 }
 
+/** 品項小計。光貿小數精準到 7 位，且須等於數量×單價。 */
+export function b2bLineAmount(quantity: number, unitPrice: number): number {
+  const raw = quantity * unitPrice;
+  if (!Number.isFinite(raw)) return raw;
+  return Math.round(raw * 1e7) / 1e7;
+}
+
 function taxTypeFor(kind: B2bTaxKind): 1 | 2 | 3 {
   if (kind === "zero") return 2;
   if (kind === "exempt") return 3;
@@ -52,7 +59,7 @@ export function calcB2bTotals(
       const description = item.description.trim();
       const quantity = item.quantity;
       const unitPrice = item.unitPrice;
-      const amount = roundMoney(quantity * unitPrice);
+      const amount = b2bLineAmount(quantity, unitPrice);
       return { description, quantity, unitPrice, amount, taxType };
     })
     .filter(
@@ -68,13 +75,14 @@ export function calcB2bTotals(
   const detailVat: 0 | 1 = priceMode === "taxed" ? 1 : 0;
 
   if (kind === "exempt") {
+    const freeTaxSalesAmount = roundMoney(sum);
     return {
       lines,
       salesAmount: 0,
-      freeTaxSalesAmount: sum,
+      freeTaxSalesAmount,
       zeroTaxSalesAmount: 0,
       taxAmount: 0,
-      totalAmount: sum,
+      totalAmount: freeTaxSalesAmount,
       taxType,
       taxRate: "0",
       detailVat,
@@ -82,13 +90,14 @@ export function calcB2bTotals(
   }
 
   if (kind === "zero") {
+    const zeroTaxSalesAmount = roundMoney(sum);
     return {
       lines,
       salesAmount: 0,
       freeTaxSalesAmount: 0,
-      zeroTaxSalesAmount: sum,
+      zeroTaxSalesAmount,
       taxAmount: 0,
-      totalAmount: sum,
+      totalAmount: zeroTaxSalesAmount,
       taxType,
       taxRate: "0",
       detailVat,
@@ -96,8 +105,9 @@ export function calcB2bTotals(
   }
 
   if (priceMode === "taxed") {
-    const taxAmount = sum - roundMoney(sum / 1.05);
-    const salesAmount = sum - taxAmount;
+    const gross = roundMoney(sum);
+    const taxAmount = gross - roundMoney(gross / 1.05);
+    const salesAmount = gross - taxAmount;
     return {
       lines,
       salesAmount,
@@ -111,7 +121,7 @@ export function calcB2bTotals(
     };
   }
 
-  const salesAmount = sum;
+  const salesAmount = roundMoney(sum);
   const taxAmount = roundMoney(salesAmount * 0.05);
   return {
     lines,

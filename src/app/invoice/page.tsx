@@ -10,7 +10,7 @@ import {
   isInvoiceEInvoiceLive,
 } from "@/lib/invoice/launch";
 import { fetchSessionWithRetry } from "@/components/ErpLoginPanel";
-import { calcB2bTotals, type B2bPriceMode, type B2bTaxKind } from "@/lib/invoice/b2b-amount";
+import { b2bLineAmount, calcB2bTotals, type B2bPriceMode, type B2bTaxKind } from "@/lib/invoice/b2b-amount";
 
 type Line = { key: string; description: string; quantity: string; unitPrice: string };
 type ProjectOption = { id: string; name: string; vendor: string; taxId: string; email: string; itemName: string; untaxed: string; kol: string };
@@ -445,7 +445,7 @@ export default function InvoiceIssuePage() {
                 </thead>
                 <tbody>
                   {lines.map((line) => {
-                    const amount = Math.round(Number(line.quantity) * Number(String(line.unitPrice).replace(/,/g, "")));
+                    const amount = b2bLineAmount(Number(line.quantity), Number(String(line.unitPrice).replace(/,/g, "")));
                     return (
                       <tr key={line.key} className="border-b border-stone-100">
                         <td className="py-2 pr-3">
@@ -457,7 +457,7 @@ export default function InvoiceIssuePage() {
                         <td className="py-2 pr-3">
                           <input value={line.unitPrice} onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })} inputMode="decimal" placeholder="單價" className={fieldClass()} />
                         </td>
-                        <td className="py-2 text-right tabular-nums text-stone-700">{Number.isFinite(amount) ? amount.toLocaleString("zh-TW") : "0"}</td>
+                        <td className="py-2 text-right tabular-nums text-stone-700">{Number.isFinite(amount) ? amount.toLocaleString("zh-TW", { maximumFractionDigits: 7 }) : "0"}</td>
                       </tr>
                     );
                   })}
