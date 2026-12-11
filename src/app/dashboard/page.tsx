@@ -5761,7 +5761,7 @@ export default function DashboardPage() {
     [masterList, refreshDashboardData]
   );
 
-  /** 郵件深連結：?project=專案ID&task=任務ID → 開啟專案詳情與任務；?section=finance&financeSubTab=… */
+  /** 郵件深連結：?project=專案ID&task=任務ID → 開啟專案詳情與任務；?section=finance|schedule&financeSubTab=… */
   useEffect(() => {
     if (typeof window === "undefined") return;
     const sp = new URLSearchParams(window.location.search);
@@ -5772,7 +5772,9 @@ export default function DashboardPage() {
     }
     const section = sp.get("section")?.trim();
     const finSub = sp.get("financeSubTab")?.trim();
-    if (section === "finance") {
+    if (section === "schedule") {
+      setActiveSection("schedule");
+    } else if (section === "finance") {
       setActiveSection("finance");
       if (
         finSub === "invoices" ||

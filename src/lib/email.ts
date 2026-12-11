@@ -223,6 +223,36 @@ export async function sendTaskDueSoonEmail(params: {
   }
 }
 
+/** 班表彙整（明日／下週） */
+export async function sendScheduleDigestEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!resend) {
+    console.warn("email: RESEND_API_KEY 未設定，跳過寄信");
+    return { ok: false, error: "RESEND_API_KEY 未設定" };
+  }
+  try {
+    const to = params.to.trim();
+    if (!to) return { ok: false, error: "缺少收件人" };
+    const { error } = await resend.emails.send({
+      from: FROM_EMAIL,
+      to: [to],
+      subject: params.subject,
+      html: params.html,
+    });
+    if (error) {
+      console.error("email: sendScheduleDigestEmail 失敗", { to, error });
+      return { ok: false, error: String(error) };
+    }
+    return { ok: true };
+  } catch (err) {
+    console.error("email: sendScheduleDigestEmail 異常", err);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /** 發票開立完成，通知當初送審的申請人。 */
 export async function sendInvoiceIssuedEmail(params: {
   to: string;

@@ -7,6 +7,14 @@
     {
       "path": "/api/cron/master-task-templates",
       "schedule": "5 0 * * *"
+    },
+    {
+      "path": "/api/cron/schedule-digest?mode=tomorrow",
+      "schedule": "15 0 * * *"
+    },
+    {
+      "path": "/api/cron/schedule-digest?mode=next-week",
+      "schedule": "20 0 * * 5"
     }
   ]
 }
