@@ -364,3 +364,19 @@ ON CONFLICT (id) DO NOTHING;
 COMMENT ON TABLE public.pc_programs IS '製作案節目主檔（獨立模組，不連大總表）';
 COMMENT ON TABLE public.pc_work_orders IS '製作案工單；交付歷史見 pc_work_order_deliveries';
 COMMENT ON TABLE public.pc_memberships IS '製作案節目成員角色（PM／外包／案主／KOL）';
+
+-- 開 RLS、不加政策：anon／authenticated 讀寫不到；後端 service_role 不受影響
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT unnest(ARRAY[
+      'pc_programs', 'pc_episodes', 'pc_preprod_tasks', 'pc_work_orders',
+      'pc_work_order_deliveries', 'pc_work_order_reviews', 'pc_upload_checklist',
+      'pc_recording_sessions', 'pc_episode_recording_links', 'pc_guests',
+      'pc_episode_guests', 'pc_service_templates', 'pc_memberships', 'pc_operation_logs'
+    ]) AS relname
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', r.relname);
+  END LOOP;
+END $$;
