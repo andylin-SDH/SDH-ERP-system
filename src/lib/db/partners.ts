@@ -159,6 +159,11 @@ export async function createPartner(
     .single();
 
   if (error || !data) {
+    const code = (error as { code?: string } | null)?.code;
+    const msg = error?.message ?? "";
+    if (code === "23505" || /duplicate key|unique constraint/i.test(msg)) {
+      throw new Error("此編號已存在。請關閉新增視窗後重新開啟，系統會取下一個編號。");
+    }
     throw error ?? new Error("createPartner 失敗");
   }
 
@@ -339,9 +344,20 @@ export async function restorePartner(
   const pid = String(PartnerID ?? "").trim();
   if (!pid) return { ok: false, error: "PartnerID 為必填" };
 
-  const existing = await getPartnerById(pid, { includeDeleted: true });
-  if (!existing) return { ok: false, error: "找不到該合作夥伴" };
-  if (!existing.deleted_at) return { ok: true, partner: existing };
+  if ((await countActivePartnersById(pid)) > 0) {
+    return { ok: false, error: "此編號已有使用中的合作夥伴，無法還原這筆已刪除的資料" };
+  }
+
+  const { data: deletedRows, error: readErr } = await getSupabase()
+    .from("partners")
+    .select("*")
+    .eq("PartnerID", pid)
+    .not("deleted_at", "is", null)
+    .order("deleted_at", { ascending: false })
+    .limit(1);
+  if (readErr) return { ok: false, error: readErr.message };
+  const existing = deletedRows?.[0] ? rowToPartner(deletedRows[0] as Record<string, unknown>) : null;
+  if (!existing?.deleted_at) return { ok: false, error: "找不到已刪除的合作夥伴" };
 
   const now = new Date().toISOString();
   const { error } = await getSupabase()
@@ -353,7 +369,8 @@ export async function restorePartner(
       最後更新者: editor || null,
       最後更新時間: now,
     })
-    .eq("PartnerID", pid);
+    .eq("PartnerID", pid)
+    .not("deleted_at", "is", null);
 
   if (error) {
     const msg = error.message ?? String(error);
@@ -446,6 +463,20 @@ export async function getPartnersWithError(): Promise<GetPartnersResult> {
 export async function getPartners(): Promise<PartnerRow[]> {
   const { partners } = await getPartnersWithError();
   return partners;
+}
+
+export async function countActivePartnersById(PartnerID: string): Promise<number> {
+  const pid = String(PartnerID ?? "").trim();
+  if (!pid) return 0;
+  const supabase = getSupabase();
+  const { count, error } = await supabase
+    .from("partners")
+    .select("id", { count: "exact", head: true })
+    .eq("PartnerID", pid)
+    .is("deleted_at", null);
+  if (!error) return count ?? 0;
+  const { data } = await supabase.from("partners").select("PartnerID").eq("PartnerID", pid);
+  return data?.length ?? 0;
 }
 
 export async function getPartnerById(

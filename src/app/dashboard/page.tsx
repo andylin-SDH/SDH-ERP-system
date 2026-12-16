@@ -9271,10 +9271,14 @@ export default function DashboardPage() {
                   setCreatePartnerError("合作夥伴名稱 為必填");
                   return;
                 }
+                const pid = createPartnerForm.PartnerID.trim();
+                if (partners.some((p) => String(p.PartnerID ?? "").trim() === pid)) {
+                  setCreatePartnerError("此編號已存在。請關閉後重新開啟新增，系統會取下一個編號。");
+                  return;
+                }
                 const dup = findPartnerDuplicateInList(partners, {
                   合作夥伴名稱: createPartnerForm.合作夥伴名稱,
                   Email: createPartnerForm.Email,
-                  excludePartnerId: createPartnerForm.PartnerID,
                 });
                 if (dup) {
                   setCreatePartnerError(formatPartnerDuplicateError(dup));
@@ -9343,7 +9347,7 @@ export default function DashboardPage() {
                       className="w-full rounded-lg border border-stone-300 bg-stone-50 px-3 py-1.5 text-sm text-stone-900"
                     />
                     <p className="mt-1 text-[11px] text-stone-500">
-                      系統會比對現有 KOL 列表，相同名稱或 Email 無法重複新增。
+                      系統會比對現有 KOL 列表，相同編號、名稱或 Email 無法重複新增。
                     </p>
                   </div>
                   <div>

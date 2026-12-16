@@ -7,6 +7,7 @@ import {
   formatPartnerDuplicateError,
   softDeletePartner,
   getPartnerById,
+  countActivePartnersById,
   type NewPartnerInput,
   type UpdatePartnerInput,
 } from "@/lib/db/partners";
@@ -61,10 +62,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, error: "合作夥伴名稱 為必填" }, { status: 400 });
     }
 
+    const taken = await countActivePartnersById(PartnerID);
+    if (taken > 0) {
+      return NextResponse.json(
+        { ok: false, error: "此編號已存在。請關閉新增視窗後重新開啟，系統會取下一個編號。" },
+        { status: 409 }
+      );
+    }
+
     const dup = await findPartnerDuplicate({
       合作夥伴名稱: name,
       Email: body?.Email,
-      excludePartnerId: PartnerID,
     });
     if (dup) {
       return NextResponse.json(
