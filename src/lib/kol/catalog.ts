@@ -38,10 +38,15 @@ export function partnerToCatalogItem(row: PartnerRow): KolCatalogItem | null {
   };
 }
 
+function isPublicCatalogCategory(category1: string): boolean {
+  const category = category1.trim();
+  return category !== "" && category !== "未分類";
+}
+
 export function buildKolCatalogItems(partners: PartnerRow[]): KolCatalogItem[] {
   return partners
     .map(partnerToCatalogItem)
-    .filter((x): x is KolCatalogItem => x != null)
+    .filter((x): x is KolCatalogItem => x != null && isPublicCatalogCategory(x.category1))
     .sort(
       (a, b) =>
         a.category1.localeCompare(b.category1, "zh-TW") ||
@@ -52,7 +57,8 @@ export function buildKolCatalogItems(partners: PartnerRow[]): KolCatalogItem[] {
 export function catalogCategoryTabs(items: KolCatalogItem[]): { key: string; label: string; count: number }[] {
   const map = new Map<string, number>();
   for (const item of items) {
-    const k = item.category1 || "未分類";
+    const k = item.category1.trim();
+    if (!isPublicCatalogCategory(k)) continue;
     map.set(k, (map.get(k) ?? 0) + 1);
   }
   const tabs = [...map.entries()]
@@ -67,7 +73,7 @@ export function resolveCategoryCoverAvatars(
   categoryKey: string,
   preferredPartnerIds: string[] | undefined
 ): string[] {
-  const inCat = items.filter((i) => (i.category1 || "未分類") === categoryKey);
+  const inCat = items.filter((i) => i.category1.trim() === categoryKey);
   const byId = new Map(inCat.map((i) => [i.id, i]));
   const out: string[] = [];
   const used = new Set<string>();

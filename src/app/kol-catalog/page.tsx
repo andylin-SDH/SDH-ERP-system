@@ -129,7 +129,7 @@ function buildCategoryTiles(
 ): CategoryTile[] {
   const tabs = catalogCategoryTabs(items).filter((t) => t.key !== "all");
   return tabs.map((tab) => {
-    const inCat = items.filter((i) => (i.category1 || "未分類") === tab.key);
+    const inCat = items.filter((i) => i.category1.trim() === tab.key);
     const preferred = categoryCovers[tab.key] ?? [];
     const previewAvatars = resolveCategoryCoverAvatars(items, tab.key, preferred);
     const preferredNames = preferred
@@ -349,7 +349,7 @@ export default function KolCatalogPage() {
   const coverEditorCandidates = useMemo(() => {
     if (!coverEditorCategory) return [];
     return items
-      .filter((i) => (i.category1 || "未分類") === coverEditorCategory)
+      .filter((i) => i.category1.trim() === coverEditorCategory)
       .sort((a, b) => {
         const av = a.avatarUrl ? 0 : 1;
         const bv = b.avatarUrl ? 0 : 1;
@@ -410,7 +410,7 @@ export default function KolCatalogPage() {
     if (!selectedCategory) return [];
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
-      if ((item.category1 || "未分類") !== selectedCategory) return false;
+      if (item.category1.trim() !== selectedCategory) return false;
       if (!q) return true;
       const hay = [item.name, item.channelName, item.category1, item.category2, item.category3]
         .join(" ")
@@ -529,8 +529,7 @@ export default function KolCatalogPage() {
                     <CountUp
                       value={
                         selectedCategory
-                          ? items.filter((i) => (i.category1 || "未分類") === selectedCategory)
-                              .length
+                          ? items.filter((i) => i.category1.trim() === selectedCategory).length
                           : items.length
                       }
                     />
