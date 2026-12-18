@@ -133,6 +133,9 @@ export async function restoreMasterProjectBy專案ID(
     .from("大總表")
     .select("id, 專案ID, deleted_at")
     .eq("專案ID", pid)
+    .not("deleted_at", "is", null)
+    .order("deleted_at", { ascending: false })
+    .limit(1)
     .maybeSingle();
   if (error) throw error;
   if (!data) throw new Error("找不到該專案");

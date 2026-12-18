@@ -3,6 +3,7 @@
  * 表名：分潤表（DB 欄位為「分潤類型」）
  */
 
+import { onlyActive } from "@/lib/db/active-rows";
 import { getSupabase } from "@/lib/supabase/server";
 import { log } from "@/lib/log";
 import { parsePayoutRate, parseAmount } from "@/lib/payout-utils";
@@ -111,10 +112,9 @@ export async function getPayoutList(): Promise<PayoutRow[]> {
   const projectIds = [...new Set(list.map((r) => String(r.專案ID ?? "").trim()).filter(Boolean))];
   if (projectIds.length === 0) return list;
 
-  const { data: masters, error: masterErr } = await (supabase as any)
-    .from("大總表")
-    .select("專案ID, 專案營收")
-    .in("專案ID", projectIds);
+  const { data: masters, error: masterErr } = await onlyActive(
+    (supabase as any).from("大總表").select("專案ID, 專案營收").in("專案ID", projectIds)
+  );
 
   const revenueByProjectId = new Map<string, string>();
   if (!masterErr) {
@@ -244,11 +244,9 @@ export async function createExtraBonus(input: {
   if (!(amount > 0)) throw new Error("分潤金額須大於 0");
 
   const supabase = getSupabase();
-  const { data: masterRaw, error: masterErr } = await supabase
-    .from("大總表")
-    .select("*")
-    .eq("專案ID", pid)
-    .maybeSingle();
+  const { data: masterRaw, error: masterErr } = await onlyActive(
+    supabase.from("大總表").select("*").eq("專案ID", pid)
+  ).maybeSingle();
   if (masterErr) throwDbError(masterErr, "讀取專案失敗");
   if (!masterRaw) throw new Error("找不到該專案");
 
@@ -729,13 +727,15 @@ export async function syncPayoutForProject(
   const prevRevenue = String(master.專案營收 ?? "").trim();
   if (master.id && computedRevenue !== prevRevenue) {
     const supabase = getSupabase();
-    const { error: revenueErr } = await supabase
-      .from("大總表")
-      .update({
-        專案營收: computedRevenue || null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", master.id);
+    const { error: revenueErr } = await onlyActive(
+      supabase
+        .from("大總表")
+        .update({
+          專案營收: computedRevenue || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", master.id)
+    );
     if (revenueErr) {
       log("payout.sync", "回寫專案營收失敗", { 專案ID, error: String(revenueErr.message) });
     } else {

@@ -2,6 +2,7 @@
  * KOL 勞報個人資料（存 partners，填一次後自動帶入）
  */
 
+import { onlyActive } from "@/lib/db/active-rows";
 import { getSupabase } from "@/lib/supabase/server";
 
 export type KolLaborProfile = {
@@ -29,20 +30,22 @@ export async function getPartnerLaborProfile(partnerId: string): Promise<KolLabo
   const pid = String(partnerId ?? "").trim();
   if (!pid) return { ...EMPTY };
 
-  const { data, error } = await getSupabase()
-    .from("partners")
-    .select('"勞報身分證字號","勞報聯絡電話","勞報戶籍地址","勞報身分證正面","勞報身分證反面"')
-    .eq("PartnerID", pid)
-    .maybeSingle();
+  const { data, error } = await onlyActive(
+    getSupabase()
+      .from("partners")
+      .select('"勞報身分證字號","勞報聯絡電話","勞報戶籍地址","勞報身分證正面","勞報身分證反面"')
+      .eq("PartnerID", pid)
+  ).maybeSingle();
 
   if (error) {
     if (isMissingColumnError(error)) {
       // 舊 migration 尚無影本欄：退回僅文字欄
-      const fallback = await getSupabase()
-        .from("partners")
-        .select('"勞報身分證字號","勞報聯絡電話","勞報戶籍地址"')
-        .eq("PartnerID", pid)
-        .maybeSingle();
+      const fallback = await onlyActive(
+        getSupabase()
+          .from("partners")
+          .select('"勞報身分證字號","勞報聯絡電話","勞報戶籍地址"')
+          .eq("PartnerID", pid)
+      ).maybeSingle();
       if (fallback.error) {
         if (isMissingColumnError(fallback.error)) return { ...EMPTY };
         throw fallback.error;
@@ -87,7 +90,9 @@ export async function savePartnerLaborProfile(
 
   if (Object.keys(payload).length === 0) return;
 
-  const { error } = await getSupabase().from("partners").update(payload).eq("PartnerID", pid);
+  const { error } = await onlyActive(
+    getSupabase().from("partners").update(payload).eq("PartnerID", pid)
+  );
   if (error) {
     if (isMissingColumnError(error)) return;
     throw error;

@@ -30,14 +30,14 @@ async function deleteEqIgnoreMissing(table: string, column: string, value: strin
   throw error;
 }
 
-async function purgePartner(PartnerID: string): Promise<void> {
+async function purgePartner(id: string, PartnerID: string): Promise<void> {
   await insertPartnerEditLog({
     PartnerID,
     操作: PARTNER_EDIT_ACTION.PURGE,
     更新者: "系統排程",
-    變更內容: { purged: true },
+    變更內容: { purged: true, id },
   });
-  const { error } = await getSupabase().from("partners").delete().eq("PartnerID", PartnerID);
+  const { error } = await getSupabase().from("partners").delete().eq("id", id).not("deleted_at", "is", null);
   if (error) throw error;
 }
 
@@ -54,7 +54,7 @@ async function purgeMasterRow(id: string, 專案ID: string): Promise<void> {
   await deleteEqIgnoreMissing("發票", "專案ID", 專案ID);
   await deleteEqIgnoreMissing("KOL發票", "專案ID", 專案ID);
   await deleteEqIgnoreMissing("長期案任務模板", "專案ID", 專案ID);
-  const { error } = await getSupabase().from("大總表").delete().eq("id", id);
+  const { error } = await getSupabase().from("大總表").delete().eq("id", id).not("deleted_at", "is", null);
   if (error) throw error;
 }
 
@@ -76,7 +76,7 @@ export async function purgeExpiredArchives(): Promise<{
 
   const partnerRes = await supabase
     .from("partners")
-    .select("PartnerID, deleted_at")
+    .select("id, PartnerID, deleted_at")
     .not("deleted_at", "is", null)
     .lt("deleted_at", cutoff);
 
@@ -89,10 +89,11 @@ export async function purgeExpiredArchives(): Promise<{
   }
 
   for (const row of partnerRes.data ?? []) {
+    const id = String((row as { id?: string }).id ?? "").trim();
     const pid = String((row as { PartnerID?: string }).PartnerID ?? "").trim();
-    if (!pid) continue;
+    if (!id || !pid) continue;
     try {
-      await purgePartner(pid);
+      await purgePartner(id, pid);
       partners++;
     } catch (e) {
       errors.push(`partners ${pid}: ${e instanceof Error ? e.message : String(e)}`);

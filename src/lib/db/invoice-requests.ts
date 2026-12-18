@@ -4,6 +4,7 @@ import { orderIdForIssue } from "@/lib/invoice/order-id";
 import { insertIssuedInvoice } from "@/lib/db/finance";
 import { sendInvoiceIssuedEmail } from "@/lib/email";
 import { getEmailByNameOrEmail } from "@/lib/db/users";
+import { onlyActive } from "@/lib/db/active-rows";
 import { getSupabase } from "@/lib/supabase/server";
 
 export type InvoiceRequestLine = {
@@ -166,7 +167,7 @@ async function projectSummariesByIds(projectIds: string[]): Promise<Map<string, 
   ];
   let data: unknown[] | null = null;
   for (const columns of columnSets) {
-    const result = await getSupabase().from("大總表").select(columns).in("專案ID", ids);
+    const result = await onlyActive(getSupabase().from("大總表").select(columns).in("專案ID", ids));
     if (!result.error) {
       data = result.data;
       break;
@@ -452,11 +453,12 @@ async function projectOpenerName(projectId: string, project: { 執行管理員?:
 /** 開立已完成才呼叫。寄給專案負責人、主管和開案的人，同一人只寄一封。寄信失敗不影響已開立的發票。 */
 export async function notifyInvoiceApplicant(row: InvoiceRequestRow): Promise<string> {
   if (!row.專案ID.trim()) return "已開立。這筆沒有對應專案，未寄通知。";
-  const { data } = await getSupabase()
-    .from("大總表")
-    .select("專案名稱,執行管理員,直屬主管,主管,專案開發人")
-    .eq("專案ID", row.專案ID)
-    .maybeSingle();
+  const { data } = await onlyActive(
+    getSupabase()
+      .from("大總表")
+      .select("專案名稱,執行管理員,直屬主管,主管,專案開發人")
+      .eq("專案ID", row.專案ID)
+  ).maybeSingle();
   const project = data as { 專案名稱?: string; 執行管理員?: string; 直屬主管?: string; 主管?: string; 專案開發人?: string } | null;
   const projectName = text(project?.專案名稱);
   const people = new Map<string, { name: string; roles: string[] }>();

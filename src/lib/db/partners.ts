@@ -3,6 +3,7 @@
  * 查詢失敗時改為回傳錯誤訊息（供 API 顯示），並可 fallback select('*') 以相容舊表結構
  */
 
+import { onlyActive } from "@/lib/db/active-rows";
 import { getSupabase } from "@/lib/supabase/server";
 import { log } from "@/lib/log";
 import type { PartnerRow } from "@/modules/partners/types";
@@ -237,12 +238,18 @@ export async function updatePartner(PartnerID: string, payload: UpdatePartnerInp
 
   if (Object.keys(update).length === 0) return null;
 
-  const { data, error } = await getSupabase()
-    .from("partners")
-    .update(update)
-    .eq("PartnerID", PartnerID)
-    .select(PARTNER_SELECT)
-    .single();
+  let { data, error } = await onlyActive(
+    getSupabase().from("partners").update(update).eq("PartnerID", PartnerID).select(PARTNER_SELECT)
+  ).maybeSingle();
+
+  if (error && /deleted_at|schema cache|column/i.test(error.message ?? "")) {
+    ({ data, error } = await getSupabase()
+      .from("partners")
+      .update(update)
+      .eq("PartnerID", PartnerID)
+      .select(PARTNER_SELECT)
+      .maybeSingle());
+  }
 
   if (error) {
     log("partners.db", "updatePartner 更新失敗", { PartnerID, error: String(error?.message) });
@@ -413,11 +420,7 @@ function filterOutDeletedPartners(partners: PartnerRow[]): PartnerRow[] {
 export async function getPartnersWithError(): Promise<GetPartnersResult> {
   const supabase = getSupabase();
   try {
-    const withSoft = await supabase
-      .from("partners")
-      .select("*")
-      .is("deleted_at", null)
-      .order("PartnerID");
+    const withSoft = await onlyActive(supabase.from("partners").select("*")).order("PartnerID");
     if (!withSoft.error && withSoft.data) {
       const partners = (withSoft.data as unknown as Record<string, unknown>[]).map(rowToPartner);
       log("partners.db", "getPartners 筆數", { count: partners.length });
@@ -469,11 +472,9 @@ export async function countActivePartnersById(PartnerID: string): Promise<number
   const pid = String(PartnerID ?? "").trim();
   if (!pid) return 0;
   const supabase = getSupabase();
-  const { count, error } = await supabase
-    .from("partners")
-    .select("id", { count: "exact", head: true })
-    .eq("PartnerID", pid)
-    .is("deleted_at", null);
+  const { count, error } = await onlyActive(
+    supabase.from("partners").select("id", { count: "exact", head: true }).eq("PartnerID", pid)
+  );
   if (!error) return count ?? 0;
   const { data } = await supabase.from("partners").select("PartnerID").eq("PartnerID", pid);
   return data?.length ?? 0;
@@ -486,20 +487,28 @@ export async function getPartnerById(
   const pid = String(PartnerID ?? "").trim();
   if (!pid) return null;
   try {
-    let q = getSupabase().from("partners").select("*").eq("PartnerID", pid);
-    if (!options?.includeDeleted) q = q.is("deleted_at", null);
-    let { data, error } = await q.maybeSingle();
-    if (error && /deleted_at|schema cache|column/i.test(error.message ?? "")) {
-      ({ data, error } = await getSupabase()
-        .from("partners")
-        .select(PARTNER_SELECT)
-        .eq("PartnerID", pid)
-        .maybeSingle());
+    if (!options?.includeDeleted) {
+      let { data, error } = await onlyActive(
+        getSupabase().from("partners").select("*").eq("PartnerID", pid)
+      ).maybeSingle();
+      if (error && /deleted_at|schema cache|column/i.test(error.message ?? "")) {
+        ({ data, error } = await getSupabase()
+          .from("partners")
+          .select(PARTNER_SELECT)
+          .eq("PartnerID", pid)
+          .maybeSingle());
+      }
+      if (error || !data) return null;
+      const row = rowToPartner(data as unknown as Record<string, unknown>);
+      if (row.deleted_at) return null;
+      return row;
     }
-    if (error || !data) return null;
-    const row = rowToPartner(data as unknown as Record<string, unknown>);
-    if (!options?.includeDeleted && row.deleted_at) return null;
-    return row;
+
+    const { data, error } = await getSupabase().from("partners").select("*").eq("PartnerID", pid);
+    if (error || !data?.length) return null;
+    const rows = data as Record<string, unknown>[];
+    const active = rows.find((row) => !row.deleted_at);
+    return rowToPartner(active ?? rows[0]);
   } catch {
     return null;
   }
@@ -514,12 +523,9 @@ export async function getPartnersByScope(scopeStr: string): Promise<PartnerRow[]
   const ids = scopeStr.split(",").map((s) => s.trim()).filter(Boolean);
   if (ids.length === 0) return [];
   try {
-    const withSoft = await getSupabase()
-      .from("partners")
-      .select("*")
-      .in("PartnerID", ids)
-      .is("deleted_at", null)
-      .order("PartnerID");
+    const withSoft = await onlyActive(
+      getSupabase().from("partners").select("*").in("PartnerID", ids)
+    ).order("PartnerID");
     if (!withSoft.error && withSoft.data) {
       return (withSoft.data as unknown as Record<string, unknown>[]).map(rowToPartner);
     }
@@ -561,6 +567,7 @@ export async function getNextPartnerId(): Promise<string> {
   try {
     const supabase = getSupabase();
     const { data, error } = await supabase.from("partners").select("PartnerID");
+    // 含已軟刪編號，避免下一個 KOL 編號把封存過的號碼再發出去。這裡只讀編號，不改那些列。
     if (error || !data) return "KOL-001";
     let max = 0;
     for (const row of data as { PartnerID?: string }[]) {
@@ -587,10 +594,9 @@ export async function getPartnerCategoryOptions(): Promise<{
   try {
     const supabase = getSupabase();
     let data: Record<string, unknown>[] | null = null;
-    const { data: dataCols, error } = await supabase
-      .from("partners")
-      .select('"類別一","類別二","類別三"')
-      .limit(3000);
+    const { data: dataCols, error } = await onlyActive(
+      supabase.from("partners").select('"類別一","類別二","類別三"')
+    ).limit(3000);
     if (!error && dataCols) {
       data = dataCols as Record<string, unknown>[];
     } else {

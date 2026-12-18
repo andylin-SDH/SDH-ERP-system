@@ -3,6 +3,7 @@
  * 讀取 public."大總表"
  */
 
+import { onlyActive } from "@/lib/db/active-rows";
 import { getSupabase } from "@/lib/supabase/server";
 import { log } from "@/lib/log";
 import { normalizeDecimalString } from "@/lib/number-normalize";
@@ -176,11 +177,7 @@ export function masterDbErrorMessage(error: unknown, fallback = "更新失敗"):
 
 export async function getMasterList(): Promise<MasterRow[]> {
   const supabase = getSupabase();
-  const withSoft = await supabase
-    .from("大總表")
-    .select("*")
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false });
+  const withSoft = await onlyActive(supabase.from("大總表").select("*")).order("created_at", { ascending: false });
 
   if (!withSoft.error && withSoft.data) {
     log("master.db", "getMasterList 筆數", { count: withSoft.data.length });
@@ -208,7 +205,8 @@ export async function getMasterList(): Promise<MasterRow[]> {
 export async function getMasterById(id: string, options?: { includeDeleted?: boolean }): Promise<MasterRow | null> {
   const rowId = String(id ?? "").trim();
   if (!rowId) return null;
-  const { data, error } = await getSupabase().from("大總表").select("*").eq("id", rowId).maybeSingle();
+  const query = getSupabase().from("大總表").select("*").eq("id", rowId);
+  const { data, error } = await (options?.includeDeleted ? query : onlyActive(query)).maybeSingle();
   if (error) throw error;
   if (!data) return null;
   const row = rowToMaster(data as Record<string, unknown>);
@@ -353,14 +351,13 @@ export async function updateMaster(payload: UpdateMasterInput): Promise<MasterRo
   if (payload.直屬主管分潤成數 !== undefined) updateData.直屬主管分潤成數 = payload.直屬主管分潤成數 ?? null;
   if (payload.分潤制度 !== undefined) updateData.分潤制度 = payload.分潤制度 ?? null;
 
-  let { data, error } = await getSupabase()
-    .from("大總表")
-    .update(updateData)
-    .eq("id", id)
-    .select("*")
-    .maybeSingle();
+  let { data, error } = await onlyActive(
+    getSupabase().from("大總表").update(updateData).eq("id", id).select("*")
+  ).maybeSingle();
   for (let attempt = 0; attempt < 4 && error && dropMissingMasterColumns(updateData, error); attempt += 1) {
-    const retry = await getSupabase().from("大總表").update(updateData).eq("id", id).select("*").maybeSingle();
+    const retry = await onlyActive(
+      getSupabase().from("大總表").update(updateData).eq("id", id).select("*")
+    ).maybeSingle();
     data = retry.data;
     error = retry.error;
   }

@@ -11,6 +11,7 @@ import {
   invoiceNeedsAmegoStatusRefresh,
 } from "@/lib/invoice/ledger";
 import { amegoIsVoidConfirmed, amegoUploadStatusLabel, getInvoiceStatuses } from "@/lib/invoice/amego";
+import { onlyActive } from "@/lib/db/active-rows";
 import { getSupabase } from "@/lib/supabase/server";
 import type { FinanceRow, InvoiceRow, PaymentRecordRow } from "@/modules/finance/types";
 import { normalizeDecimalString } from "@/lib/number-normalize";
@@ -745,11 +746,9 @@ export async function insertIssuedInvoice(input: {
   const requested = String(input.projectId ?? "").trim();
   let 專案ID: string | null = null;
   if (requested) {
-    const { data: master, error: masterErr } = await supabase
-      .from("大總表")
-      .select("專案ID")
-      .eq("專案ID", requested)
-      .maybeSingle();
+    const { data: master, error: masterErr } = await onlyActive(
+      supabase.from("大總表").select("專案ID").eq("專案ID", requested)
+    ).maybeSingle();
     if (masterErr) throw masterErr;
     if (master && String((master as { 專案ID?: string }).專案ID ?? "").trim()) {
       專案ID = requested;

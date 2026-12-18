@@ -1,14 +1,13 @@
+import { onlyActive } from "@/lib/db/active-rows";
 import { getSupabase } from "@/lib/supabase/server";
 
 /** 第一張用專案 ID 當訂單編號；同一專案再開時加尾碼，避免光貿回訂單編號重複。 */
 export async function orderIdForIssue(projectId: string): Promise<string> {
   if (!projectId) return `SDH-${Date.now()}`;
   const supabase = getSupabase();
-  const { data: master, error: masterErr } = await supabase
-    .from("大總表")
-    .select("專案ID")
-    .eq("專案ID", projectId)
-    .maybeSingle();
+  const { data: master, error: masterErr } = await onlyActive(
+    supabase.from("大總表").select("專案ID").eq("專案ID", projectId)
+  ).maybeSingle();
   if (masterErr) throw masterErr;
   if (!master) throw new Error("找不到這個專案");
   const { count, error } = await supabase
