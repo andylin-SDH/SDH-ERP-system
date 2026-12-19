@@ -37,7 +37,7 @@ import type { FinanceUpdateFields } from "@/lib/db/finance";
 import type { PayoutRow } from "@/lib/db/payout";
 import {
   applyHighestRatePerRecipient,
-  displayPayoutTypeLabel,
+  displayPayoutTypeWithRate,
   isExtraBonusPayoutType,
 } from "@/lib/payout-dedupe";
 import { ensureMasterSectionForRole, ensureProductionSection, ensureScheduleSection, getSectionsForRole, isFullAccessRole, ROLE_VISIBILITY, ROLES } from "@/config/role-visibility";
@@ -11083,7 +11083,7 @@ export default function DashboardPage() {
                                 {payoutVisibleCols.includes("分潤類型") && (
                                   <p>
                                     <span className="text-stone-500">分潤類型</span>{" "}
-                                    {displayPayoutTypeLabel(r.分潤類型) || "—"}
+                                    {displayPayoutTypeWithRate(r.分潤類型, r.分潤成數) || "—"}
                                   </p>
                                 )}
                                 {payoutVisibleCols.includes("領取人") && (
@@ -11173,7 +11173,12 @@ export default function DashboardPage() {
                           {payoutColsForActiveWorkflowTab.map((k) => {
                             const r = row as unknown as Record<string, unknown>;
                             const val = r[k];
-                            const str = k === "分潤金額" ? formatAmount(String(val ?? "")) : String(val ?? "—");
+                            const str =
+                              k === "分潤金額"
+                                ? formatAmount(String(val ?? ""))
+                                : k === "分潤類型"
+                                  ? displayPayoutTypeWithRate(val, r.分潤成數) || "—"
+                                  : String(val ?? "—");
                             if (k === "專案名稱") {
                               return (
                                 <td key={k} className="min-w-[12rem] max-w-[22rem] px-4 py-3.5 text-sm">
@@ -11519,7 +11524,7 @@ export default function DashboardPage() {
                                     ) : null}
                                   </td>
                                   <td className="whitespace-nowrap px-4 py-3 text-sm font-medium text-stone-900">{row.領取人 ?? "—"}</td>
-                                  <td className="whitespace-nowrap px-4 py-3 text-sm text-stone-600">{displayPayoutTypeLabel(row.分潤類型) || "—"}</td>
+                                  <td className="whitespace-nowrap px-4 py-3 text-sm text-stone-600">{displayPayoutTypeWithRate(row.分潤類型, row.分潤成數) || "—"}</td>
                                   <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-semibold tabular-nums text-stone-900">
                                     {formatAmount(row.分潤金額)}
                                   </td>
@@ -11661,7 +11666,7 @@ export default function DashboardPage() {
                               {row.領取人 ?? "—"}
                             </td>
                             <td className="whitespace-nowrap px-4 py-3 text-sm text-stone-600">
-                              {displayPayoutTypeLabel(row.分潤類型) || "—"}
+                              {displayPayoutTypeWithRate(row.分潤類型, row.分潤成數) || "—"}
                             </td>
                             <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-semibold tabular-nums text-stone-900">
                               {formatAmount(row.分潤金額)}

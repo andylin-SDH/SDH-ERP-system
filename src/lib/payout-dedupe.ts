@@ -72,6 +72,27 @@ export function displayPayoutTypeLabel(type: unknown): string {
   return String(type ?? "").trim();
 }
 
+/** 分潤成數顯示成 7.5% 這種寫法；空白則不顯示。 */
+export function formatPayoutRatePercent(rate: unknown): string {
+  const raw = String(rate ?? "").trim();
+  if (!raw) return "";
+  if (raw.endsWith("%")) return raw;
+  const n = Number(raw.replace(/,/g, ""));
+  if (!Number.isFinite(n)) return raw;
+  return `${n}%`;
+}
+
+/**
+ * 畫面上的分潤類型。專案開發人後面帶上該列成數，例如「專案開發人 7.5%」。
+ */
+export function displayPayoutTypeWithRate(type: unknown, rate: unknown): string {
+  const label = displayPayoutTypeLabel(type);
+  if (!label) return "";
+  if (canonicalPayoutRoleKey(label) !== "專案開發人") return label;
+  const pct = formatPayoutRatePercent(rate);
+  return pct ? `${label} ${pct}` : label;
+}
+
 /** 新建額外獎金列用的分潤類型（附領取人＋短碼，避開 (專案ID, 分潤類型) 唯一索引） */
 export function extraBonusPayoutTypeForRecipient(recipient: string): string {
   const name = String(recipient ?? "").trim() || "未指定";
