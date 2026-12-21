@@ -4394,6 +4394,13 @@ export default function DashboardPage() {
     () => selectedKolRemitRows.filter((r) => r.請款方式 === "勞務報酬"),
     [selectedKolRemitRows]
   );
+  const neverDownloadedKolLaborRows = useMemo(
+    () =>
+      kolRemittanceBaseItems.filter(
+        (r) => r.請款方式 === "勞務報酬" && !String(r.勞報下載時間 ?? "").trim()
+      ),
+    [kolRemittanceBaseItems]
+  );
   const selectedKolRemitTotal = useMemo(
     () =>
       selectedKolRemitRows.reduce((sum, r) => {
@@ -6686,6 +6693,15 @@ export default function DashboardPage() {
       "noopener,noreferrer"
     );
   }, [openKolLaborReceipt]);
+
+  const openNeverDownloadedKolLaborReceipts = useCallback(() => {
+    const ids = neverDownloadedKolLaborRows.map((r) => r.專案ID);
+    if (ids.length === 0) {
+      window.alert("目前沒有尚未下載的勞報");
+      return;
+    }
+    openKolLaborReceiptBatch(ids);
+  }, [neverDownloadedKolLaborRows, openKolLaborReceiptBatch]);
 
   const searchedKolPortalPreviewOptions = useMemo(() => {
     const q = kolPortalPreviewSearch.trim().toLowerCase();
@@ -11765,19 +11781,33 @@ export default function DashboardPage() {
                     已匯款 ({kolRemittanceCounts.remitted})
                   </button>
                 </div>
-                <input
-                  type="text"
-                  value={kolRemittanceSearch}
-                  onChange={(e) => setKolRemittanceSearch(e.target.value)}
-                  placeholder="搜尋專案、KOL、發票號碼…"
-                  className="w-full min-w-0 max-w-60 rounded-full border border-stone-200 bg-stone-50 px-3.5 py-1.5 text-xs text-stone-800 placeholder:text-stone-500 focus:border-amber-500/60 focus:outline-none"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={kolRemittanceLoading || neverDownloadedKolLaborRows.length === 0}
+                    onClick={openNeverDownloadedKolLaborReceipts}
+                    className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    title="下載目前分頁裡，勞務報酬且從未下載過的勞報"
+                  >
+                    下載未下載勞報
+                    {neverDownloadedKolLaborRows.length > 0
+                      ? `（${neverDownloadedKolLaborRows.length}）`
+                      : ""}
+                  </button>
+                  <input
+                    type="text"
+                    value={kolRemittanceSearch}
+                    onChange={(e) => setKolRemittanceSearch(e.target.value)}
+                    placeholder="搜尋專案、KOL、發票號碼…"
+                    className="w-full min-w-0 max-w-60 rounded-full border border-stone-200 bg-stone-50 px-3.5 py-1.5 text-xs text-stone-800 placeholder:text-stone-500 focus:border-amber-500/60 focus:outline-none"
+                  />
+                </div>
               </div>
               {kolRemittanceError && (
                 <p className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">{kolRemittanceError}</p>
               )}
               <p className="mb-2 text-[11px] text-stone-500">
-                KOL 填寫請款憑證後會出現在「待匯款」。勾選多筆可看合計並批次登記匯款；若為勞務報酬也可「批次下載勞報」。下載過的列會注記「已下載」。匯款日期空白時，登記當下帶入今日。登記會寫入付款記錄（類型 KOL）。誤點登記可在「已匯款」按「撤回匯款」。
+                KOL 填寫請款憑證後會出現在「待匯款」。勾選多筆可看合計並批次登記匯款；若為勞務報酬也可「批次下載勞報」。「下載未下載勞報」會一次下載目前分頁裡從未下載過的勞報。下載過的列會注記「已下載」。匯款日期空白時，登記當下帶入今日。登記會寫入付款記錄（類型 KOL）。誤點登記可在「已匯款」按「撤回匯款」。
                 {canPreviewKolPortalView ? " 可按「老師視角」以唯讀方式查看該 KOL 入口。" : ""}
               </p>
               {canRegisterKolAdvanceRemit ? (
