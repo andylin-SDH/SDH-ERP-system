@@ -6,26 +6,22 @@ import { captureElementInIsolatedFrame } from "@/lib/pdf/html2pdf-safe";
 const A4_WIDTH_PX = 794;
 const A4_HEIGHT_PX = 1123;
 
-export async function exportLaborReceiptsPdf(root: HTMLElement, filename: string): Promise<void> {
-  const pages = Array.from(root.querySelectorAll<HTMLElement>(".labor-receipt-a4-page"));
-  if (pages.length === 0) {
-    const { exportElementToPdfSafe } = await import("@/lib/pdf/html2pdf-safe");
-    await exportElementToPdfSafe({
-      root,
-      filename,
-      margin: [0, 0, 0, 0],
-      backgroundColor: "#ffffff",
-      captureWidthPx: A4_WIDTH_PX,
-      imageQuality: 0.95,
-    });
-    return;
-  }
+type LaborPdf = import("jspdf").jsPDF;
 
+export async function createLaborReceiptPdf(): Promise<LaborPdf> {
   const { jsPDF } = await import("jspdf");
-  const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+  return new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+}
 
-  for (let i = 0; i < pages.length; i++) {
-    const page = pages[i]!;
+/** 把畫面上的 A4 頁接進同一份 PDF。第一頁用文件原有空白頁，之後才加頁。 */
+export async function appendLaborReceiptPages(
+  pdf: LaborPdf,
+  root: HTMLElement,
+  alreadyHasPages: boolean
+): Promise<number> {
+  const pages = Array.from(root.querySelectorAll<HTMLElement>(".labor-receipt-a4-page"));
+  let added = 0;
+  for (const page of pages) {
     const styleBackup = page.getAttribute("style");
     page.style.width = `${A4_WIDTH_PX}px`;
     page.style.maxWidth = `${A4_WIDTH_PX}px`;
@@ -44,15 +40,43 @@ export async function exportLaborReceiptsPdf(root: HTMLElement, filename: string
         backgroundColor: "#ffffff",
       });
       const img = canvas.toDataURL("image/jpeg", 0.95);
-      if (i > 0) pdf.addPage();
+      if (alreadyHasPages || added > 0) pdf.addPage();
       pdf.addImage(img, "JPEG", 0, 0, 210, 297);
+      added += 1;
     } finally {
       if (styleBackup == null) page.removeAttribute("style");
       else page.setAttribute("style", styleBackup);
     }
   }
+  return added;
+}
 
+export async function exportLaborReceiptsPdf(root: HTMLElement, filename: string): Promise<void> {
+  const pages = root.querySelectorAll(".labor-receipt-a4-page");
+  if (pages.length === 0) {
+    const { exportElementToPdfSafe } = await import("@/lib/pdf/html2pdf-safe");
+    await exportElementToPdfSafe({
+      root,
+      filename,
+      margin: [0, 0, 0, 0],
+      backgroundColor: "#ffffff",
+      captureWidthPx: A4_WIDTH_PX,
+      imageQuality: 0.95,
+    });
+    return;
+  }
+
+  const pdf = await createLaborReceiptPdf();
+  await appendLaborReceiptPages(pdf, root, false);
   pdf.save(filename);
+}
+
+export function laborReceiptBatchPdfFilename(count: number): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `SDH-勞報收據-批次${count}筆-${y}${m}${day}.pdf`;
 }
 
 export function laborReceiptPdfFilename(kolName: string, projectId: string): string {

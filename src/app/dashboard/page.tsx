@@ -737,6 +737,46 @@ function projectUntaxedToInvoiceTaxIncluded(untaxed: number): string {
   return String(Math.round(untaxed * 1.05));
 }
 
+/** KOL 發票請款的含稅金額：未稅 × 1.05，四捨五入至整數元 */
+function kolUntaxedToTaxIncludedAmount(raw: string | null | undefined): number {
+  const n = parseNumericField(raw);
+  if (!(n > 0)) return 0;
+  return Math.round(n * 1.05);
+}
+
+/**
+ * 含稅合計：同一張 KOL 發票的未稅先加總再乘 1.05，避免逐列四捨五入差幾元。
+ * 勞報沒有營業稅，維持實領／給付／未稅。
+ */
+function kolRemitTaxIncludedTotal(
+  rows: Array<{
+    專案ID?: string;
+    請款方式?: string;
+    請款憑證摘要?: string;
+    KOL發票號碼?: string;
+    KOL費用未稅?: string;
+    實領金額?: string;
+    給付總額?: string;
+  }>
+): number {
+  const invoiceGroups = new Map<string, number>();
+  let labor = 0;
+  for (const row of rows) {
+    if (row.請款方式 === "勞務報酬") {
+      labor += parseNumericField(row.實領金額 || row.給付總額 || row.KOL費用未稅);
+      continue;
+    }
+    const invoiceNo = String(row.KOL發票號碼 ?? "").trim();
+    const key = invoiceNo || `__pid__${String(row.專案ID ?? "").trim()}`;
+    invoiceGroups.set(key, (invoiceGroups.get(key) ?? 0) + parseNumericField(row.KOL費用未稅));
+  }
+  let total = labor;
+  for (const untaxed of invoiceGroups.values()) {
+    if (untaxed > 0) total += Math.round(untaxed * 1.05);
+  }
+  return total;
+}
+
 /** 新增草稿：一列多專案 → 展開成多筆；可依各專案「專案總金額未稅×1.05」帶入金額 */
 function expandInvoiceDraftRowsForSave(
   rows: Array<Record<string, string>>,
@@ -1314,7 +1354,7 @@ function masterRowUntaxedTotal(row: MasterRow): number {
 }
 
 function masterRowCostSum(row: MasterRow): number {
-  /** 總覽成本：專案額外成本 + KOL 費用 */
+  /** 總覽成本的專案部分：專案額外成本 + KOL 費用。分潤另計。 */
   return parseNumericField(row.專案成本) + parseNumericField(row.KOL費用未稅);
 }
 
@@ -3522,13 +3562,21 @@ export default function DashboardPage() {
     ).length;
     let totalUntaxedAmount = 0;
     let totalCost = 0;
+    const overviewProjectIds = new Set<string>();
     for (const row of masterRowsForOverviewKpis) {
       totalUntaxedAmount += masterRowUntaxedTotal(row);
       totalCost += masterRowCostSum(row);
+      const pid = String(row.專案ID ?? "").trim();
+      if (pid) overviewProjectIds.add(pid);
+    }
+    for (const row of dedupePayoutRows(payoutList)) {
+      const pid = String(row.專案ID ?? "").trim();
+      if (!pid || !overviewProjectIds.has(pid)) continue;
+      totalCost += parseNumericField(row.分潤金額);
     }
     const grossMarginPct = totalUntaxedAmount > 0 ? ((totalUntaxedAmount - totalCost) / totalUntaxedAmount) * 100 : null;
     return { projectCount, pendingTasks, totalRevenue: totalUntaxedAmount, totalCost, grossMarginPct };
-  }, [visibilitySubject, filteredMasterList, filteredTasks, overviewDirectorCompanyView, overviewMyTaskProjectIds, masterRowsForOverviewKpis, partnerByKolName]);
+  }, [visibilitySubject, filteredMasterList, filteredTasks, overviewDirectorCompanyView, overviewMyTaskProjectIds, masterRowsForOverviewKpis, partnerByKolName, payoutList]);
 
   const masterVisibleCols = useMemo(() => getVisibleColumnKeys("master"), [getVisibleColumnKeys]);
   const partnersVisibleCols = useMemo(() => getVisibleColumnKeys("partners"), [getVisibleColumnKeys]);
@@ -4394,13 +4442,26 @@ export default function DashboardPage() {
     () => selectedKolRemitRows.filter((r) => r.請款方式 === "勞務報酬"),
     [selectedKolRemitRows]
   );
-  const neverDownloadedKolLaborRows = useMemo(
-    () =>
-      kolRemittanceBaseItems.filter(
-        (r) => r.請款方式 === "勞務報酬" && !String(r.勞報下載時間 ?? "").trim()
-      ),
+  const kolLaborRowsOnTab = useMemo(
+    () => kolRemittanceBaseItems.filter((r) => r.請款方式 === "勞務報酬"),
     [kolRemittanceBaseItems]
   );
+  const neverDownloadedKolLaborRows = useMemo(
+    () => kolLaborRowsOnTab.filter((r) => !String(r.勞報下載時間 ?? "").trim()),
+    [kolLaborRowsOnTab]
+  );
+  /** 同一輪批次下載的注記會落在很短的時間內。用來重抓剛剛那一批，不含更早下載過的列。 */
+  const latestKolLaborBatchRows = useMemo(() => {
+    const downloaded = kolLaborRowsOnTab
+      .map((row) => ({ row, at: Date.parse(String(row.勞報下載時間 ?? "").trim()) }))
+      .filter((item) => Number.isFinite(item.at));
+    if (downloaded.length === 0) return [];
+    const latest = Math.max(...downloaded.map((item) => item.at));
+    const windowMs = 15 * 60 * 1000;
+    return downloaded.filter((item) => latest - item.at <= windowMs).map((item) => item.row);
+  }, [kolLaborRowsOnTab]);
+  const kolLaborDownloadRows =
+    neverDownloadedKolLaborRows.length > 0 ? neverDownloadedKolLaborRows : latestKolLaborBatchRows;
   const selectedKolRemitTotal = useMemo(
     () =>
       selectedKolRemitRows.reduce((sum, r) => {
@@ -4412,22 +4473,34 @@ export default function DashboardPage() {
       }, 0),
     [selectedKolRemitRows, kolRemitDrafts]
   );
+  const selectedKolRemitTaxIncludedTotal = useMemo(
+    () => kolRemitTaxIncludedTotal(selectedKolRemitRows),
+    [selectedKolRemitRows]
+  );
   const kolRemittanceCounts = useMemo(() => {
     let pending = 0;
     let pendingAmount = 0;
     let remitted = 0;
     let remittedAmount = 0;
+    const pendingRows: typeof kolRemittanceItems = [];
     for (const r of kolRemittanceItems) {
       const amt = parseNumericField(r.KOL費用未稅);
       if (r.結帳狀態 === "待匯款") {
         pending += 1;
         pendingAmount += amt;
+        pendingRows.push(r);
       } else if (r.結帳狀態 === "已匯款") {
         remitted += 1;
         remittedAmount += parseNumericField(r.KOL匯款金額) || amt;
       }
     }
-    return { pending, pendingAmount, remitted, remittedAmount };
+    return {
+      pending,
+      pendingAmount,
+      pendingTaxIncludedAmount: kolRemitTaxIncludedTotal(pendingRows),
+      remitted,
+      remittedAmount,
+    };
   }, [kolRemittanceItems]);
   const searchedKolRemittanceItems = useMemo(() => {
     const q = deferredKolRemittanceSearch.trim().toLowerCase();
@@ -6695,13 +6768,13 @@ export default function DashboardPage() {
   }, [openKolLaborReceipt]);
 
   const openNeverDownloadedKolLaborReceipts = useCallback(() => {
-    const ids = neverDownloadedKolLaborRows.map((r) => r.專案ID);
+    const ids = kolLaborDownloadRows.map((r) => r.專案ID);
     if (ids.length === 0) {
-      window.alert("目前沒有尚未下載的勞報");
+      window.alert("目前分頁沒有勞報可下載");
       return;
     }
     openKolLaborReceiptBatch(ids);
-  }, [neverDownloadedKolLaborRows, openKolLaborReceiptBatch]);
+  }, [kolLaborDownloadRows, openKolLaborReceiptBatch]);
 
   const searchedKolPortalPreviewOptions = useMemo(() => {
     const q = kolPortalPreviewSearch.trim().toLowerCase();
@@ -8260,6 +8333,9 @@ export default function DashboardPage() {
                           ? `${overviewKpiMetrics.grossMarginPct.toFixed(1)}%`
                           : "—")}
                     </p>
+                    {k === "totalCost" ? (
+                      <p className="mt-0.5 text-[10px] leading-snug text-stone-500">含額外成本、KOL 費用與所有人分潤</p>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -11743,6 +11819,9 @@ export default function DashboardPage() {
                   <p className="mt-0.5 text-xs tabular-nums text-stone-600">
                     KOL 費用合計 {formatAmount(String(Math.round(kolRemittanceCounts.pendingAmount)))}
                   </p>
+                  <p className="mt-0.5 text-xs tabular-nums text-stone-600">
+                    含稅合計 {formatAmount(String(Math.round(kolRemittanceCounts.pendingTaxIncludedAmount)))}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-3">
                   <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-800">已匯款</p>
@@ -11784,15 +11863,17 @@ export default function DashboardPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={kolRemittanceLoading || neverDownloadedKolLaborRows.length === 0}
+                    disabled={kolRemittanceLoading || kolLaborDownloadRows.length === 0}
                     onClick={openNeverDownloadedKolLaborReceipts}
                     className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
-                    title="下載目前分頁裡，勞務報酬且從未下載過的勞報"
+                    title={
+                      neverDownloadedKolLaborRows.length > 0
+                        ? "下載目前分頁裡從未下載過的勞報，全部放進同一份 PDF"
+                        : "再下載剛剛那一批勞報，不含更早下載過的列"
+                    }
                   >
-                    下載未下載勞報
-                    {neverDownloadedKolLaborRows.length > 0
-                      ? `（${neverDownloadedKolLaborRows.length}）`
-                      : ""}
+                    {neverDownloadedKolLaborRows.length > 0 ? "下載未下載勞報" : "再下載剛剛那批勞報"}
+                    {kolLaborDownloadRows.length > 0 ? `（${kolLaborDownloadRows.length}）` : ""}
                   </button>
                   <input
                     type="text"
@@ -11807,7 +11888,7 @@ export default function DashboardPage() {
                 <p className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">{kolRemittanceError}</p>
               )}
               <p className="mb-2 text-[11px] text-stone-500">
-                KOL 填寫請款憑證後會出現在「待匯款」。勾選多筆可看合計並批次登記匯款；若為勞務報酬也可「批次下載勞報」。「下載未下載勞報」會一次下載目前分頁裡從未下載過的勞報。下載過的列會注記「已下載」。匯款日期空白時，登記當下帶入今日。登記會寫入付款記錄（類型 KOL）。誤點登記可在「已匯款」按「撤回匯款」。
+                KOL 填寫請款憑證後會出現在「待匯款」。勾選多筆可看合計並批次登記匯款；若為勞務報酬也可「批次下載勞報」。「下載未下載勞報」會把目前分頁裡從未下載過的勞報排進同一份 PDF。若剛剛那批已被注記，按鈕會改成「再下載剛剛那批勞報」，只重抓同一輪下載的列。下載過的列會注記「已下載」。匯款日期空白時，登記當下帶入今日。登記會寫入付款記錄（類型 KOL）。誤點登記可在「已匯款」按「撤回匯款」。
                 {canPreviewKolPortalView ? " 可按「老師視角」以唯讀方式查看該 KOL 入口。" : ""}
               </p>
               {canRegisterKolAdvanceRemit ? (
@@ -11909,6 +11990,7 @@ export default function DashboardPage() {
                                   </span>
                                   <span className="mt-0.5 block truncate text-[11px] text-stone-500">
                                     {row.KOL名稱} · {row.專案ID} · 費用 {formatAmount(row.KOL費用未稅)}
+                                    {` · 含稅 ${formatAmount(String(kolUntaxedToTaxIncludedAmount(row.KOL費用未稅)))}`}
                                   </span>
                                 </button>
                               </li>
@@ -12139,7 +12221,12 @@ export default function DashboardPage() {
                               ) : null}
                             </td>
                             <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-semibold tabular-nums text-stone-900">
-                              {formatAmount(row.KOL費用未稅)}
+                              <div>{formatAmount(row.KOL費用未稅)}</div>
+                              {row.請款方式 === "勞務報酬" ? null : (
+                                <div className="text-[11px] font-medium text-stone-500">
+                                  含稅 {formatAmount(String(kolUntaxedToTaxIncludedAmount(row.KOL費用未稅)))}
+                                </div>
+                              )}
                             </td>
                             <td className="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums text-stone-600" title="不開發票，不含在匯款金額">
                               {formatAmount(row.KOL應收額外成本)}
@@ -12263,7 +12350,12 @@ export default function DashboardPage() {
                                   {row.KOL匯款日期 || "—"}
                                 </td>
                                 <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-semibold tabular-nums text-stone-900">
-                                  {formatAmount(row.KOL匯款金額 || row.KOL費用未稅)}
+                                  <div>{formatAmount(row.KOL匯款金額 || row.KOL費用未稅)}</div>
+                                  {row.請款方式 === "勞務報酬" ? null : (
+                                    <div className="text-[11px] font-medium text-stone-500">
+                                      含稅 {formatAmount(String(kolUntaxedToTaxIncludedAmount(row.KOL費用未稅)))}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="whitespace-nowrap px-3 py-2 text-center">
                                   <div className="flex flex-col items-center gap-1">
@@ -12318,6 +12410,9 @@ export default function DashboardPage() {
                       <span className="ml-2 tabular-nums text-stone-600">
                         合計 NT$ {selectedKolRemitTotal.toLocaleString("zh-TW")}
                       </span>
+                      <span className="ml-2 tabular-nums text-stone-600">
+                        含稅 NT$ {selectedKolRemitTaxIncludedTotal.toLocaleString("zh-TW")}
+                      </span>
                       {selectedKolRemitLaborRows.length > 0 ? (
                         <span className="ml-2 text-xs text-amber-800">
                           勞報 {selectedKolRemitLaborRows.length} 筆
@@ -12367,6 +12462,8 @@ export default function DashboardPage() {
                         </h3>
                         <p className="mt-0.5 text-xs text-stone-500">
                           {selectedKolRemitPids.length} 筆 · 合計 NT$ {selectedKolRemitTotal.toLocaleString("zh-TW")}
+                          {" · "}
+                          含稅 NT$ {selectedKolRemitTaxIncludedTotal.toLocaleString("zh-TW")}
                         </p>
                       </div>
                       <button
@@ -12402,8 +12499,13 @@ export default function DashboardPage() {
                               <span className="min-w-0 truncate text-stone-700">
                                 {r.KOL名稱} · {r.專案名稱}
                               </span>
-                              <span className="shrink-0 tabular-nums font-semibold text-stone-900">
-                                {formatAmount(amt)}
+                              <span className="shrink-0 text-right tabular-nums font-semibold text-stone-900">
+                                <span className="block">{formatAmount(amt)}</span>
+                                {r.請款方式 === "勞務報酬" ? null : (
+                                  <span className="block text-[11px] font-medium text-stone-500">
+                                    含稅 {formatAmount(String(kolUntaxedToTaxIncludedAmount(r.KOL費用未稅)))}
+                                  </span>
+                                )}
                               </span>
                             </li>
                           );

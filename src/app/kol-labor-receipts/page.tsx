@@ -4,7 +4,10 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useSearchParams } from "next/navigation";
 import { KolLaborReceiptPreview } from "@/components/KolLaborReceiptPreview";
 import {
+  appendLaborReceiptPages,
+  createLaborReceiptPdf,
   exportLaborReceiptsPdf,
+  laborReceiptBatchPdfFilename,
   laborReceiptPdfFilename,
 } from "@/lib/kol/export-labor-receipt-pdf";
 import type { LaborReceiptExport } from "@/lib/db/kol-labor-receipts";
@@ -179,25 +182,51 @@ function LaborReceiptsInner() {
     setExporting(true);
     setExportError(null);
     const failed: string[] = [];
+    const included: string[] = [];
     try {
+      const pdf = await createLaborReceiptPdf();
+      let hasPages = false;
       for (let i = 0; i < receipts.length; i++) {
         const r = receipts[i]!;
         setBatchProgress({
           done: i,
           total: receipts.length,
-          current: `${r.KOL名稱} · ${r.專案名稱}`,
+          current: `整理第 ${i + 1} 筆：${r.KOL名稱} · ${r.專案名稱}`,
         });
         try {
-          await exportOne(r);
+          setActiveReceipt(r);
+          await waitForPaint();
+          if (!printRootRef.current) throw new Error("預覽尚未就緒");
+          const added = await appendLaborReceiptPages(pdf, printRootRef.current, hasPages);
+          if (added === 0) throw new Error("沒有可放入的頁面");
+          hasPages = true;
+          included.push(r.專案ID);
         } catch (e) {
           failed.push(`${r.專案ID}：${e instanceof Error ? e.message : "失敗"}`);
         }
       }
-      setBatchProgress({ done: receipts.length, total: receipts.length, current: "完成" });
-      if (failed.length > 0) {
-        setExportError(`部分失敗：${failed.join("；")}`);
-        window.alert(`已下載 ${receipts.length - failed.length}／${receipts.length} 筆。\n\n失敗：\n${failed.join("\n")}`);
+      if (!hasPages) {
+        throw new Error("沒有成功排進 PDF 的勞報");
       }
+      setBatchProgress({
+        done: receipts.length,
+        total: receipts.length,
+        current: "正在下載同一份 PDF",
+      });
+      pdf.save(laborReceiptBatchPdfFilename(included.length));
+      await markLaborDownloaded(included);
+      setBatchProgress({
+        done: receipts.length,
+        total: receipts.length,
+        current: `完成，${included.length} 筆在同一份 PDF`,
+      });
+      if (failed.length > 0) {
+        setExportError(`同一份 PDF 已下載 ${included.length} 筆。略過：${failed.join("；")}`);
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "PDF 下載失敗";
+      setExportError(msg);
+      window.alert(msg);
     } finally {
       setExporting(false);
     }
@@ -244,7 +273,11 @@ function LaborReceiptsInner() {
             <h1 className="text-base font-bold">
               {isBatch ? `批次勞務報酬收據（${receipts.length || projectIds.length} 筆）` : "勞務報酬收據"}
             </h1>
-            {activeReceipt ? (
+            {isBatch ? (
+              <p className="text-xs text-stone-500">
+                {receipts.length || projectIds.length} 筆勞報排進同一份 PDF
+              </p>
+            ) : activeReceipt ? (
               <p className="text-xs text-stone-500">
                 {activeReceipt.KOL名稱} · {activeReceipt.專案名稱} · {activeReceipt.單據.length} 張（兩份一頁 A4）
               </p>
@@ -292,7 +325,7 @@ function LaborReceiptsInner() {
                 onClick={() => void handleBatchDownloadAll()}
                 className="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-bold text-slate-900 hover:bg-amber-400 disabled:opacity-50"
               >
-                {exporting ? "批次下載中…" : "重新批次下載 PDF"}
+                {exporting ? "整理成一份 PDF…" : "下載一份 PDF"}
               </button>
             )}
           </div>
