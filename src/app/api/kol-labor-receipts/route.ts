@@ -26,11 +26,22 @@ export async function GET(request: NextRequest) {
       if (ids.length === 0) {
         return NextResponse.json({ ok: false, error: "專案IDs 為必填" }, { status: 400 });
       }
-      const receipts = [];
+      const receipts: Array<Awaited<ReturnType<typeof getLaborReceiptExportByProjectId>> & { 涵蓋專案IDs: string[] }> =
+        [];
       const errors: Array<{ 專案ID: string; error: string }> = [];
+      const receiptIndexByKey = new Map<string, number>();
       for (const pid of ids) {
         try {
-          receipts.push(await getLaborReceiptExportByProjectId(pid));
+          const receipt = await getLaborReceiptExportByProjectId(pid);
+          const batchId = String(receipt.請款批次ID ?? "").trim();
+          const key = batchId || receipt.專案ID;
+          const existing = receiptIndexByKey.get(key);
+          if (existing != null) {
+            receipts[existing]!.涵蓋專案IDs.push(pid);
+            continue;
+          }
+          receiptIndexByKey.set(key, receipts.length);
+          receipts.push({ ...receipt, 涵蓋專案IDs: [pid] });
         } catch (e) {
           errors.push({ 專案ID: pid, error: e instanceof Error ? e.message : "讀取失敗" });
         }

@@ -12,6 +12,33 @@ import {
 } from "@/lib/kol/export-labor-receipt-pdf";
 import type { LaborReceiptExport } from "@/lib/db/kol-labor-receipts";
 
+type LaborReceiptBatchExport = LaborReceiptExport & { 涵蓋專案IDs?: string[] };
+
+function laborReceiptDedupeKey(receipt: LaborReceiptExport): string {
+  return String(receipt.請款批次ID ?? "").trim() || receipt.專案ID;
+}
+
+function coveredProjectIds(receipt: LaborReceiptBatchExport): string[] {
+  const ids = (receipt.涵蓋專案IDs ?? []).map((id) => String(id ?? "").trim()).filter(Boolean);
+  return ids.length > 0 ? ids : [receipt.專案ID];
+}
+
+function dedupeLaborReceipts(list: LaborReceiptBatchExport[]): LaborReceiptBatchExport[] {
+  const byKey = new Map<string, LaborReceiptBatchExport>();
+  for (const receipt of list) {
+    const key = laborReceiptDedupeKey(receipt);
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, { ...receipt, 涵蓋專案IDs: coveredProjectIds(receipt) });
+      continue;
+    }
+    existing.涵蓋專案IDs = [
+      ...new Set([...coveredProjectIds(existing), ...coveredProjectIds(receipt), receipt.專案ID]),
+    ];
+  }
+  return [...byKey.values()];
+}
+
 async function safeResJson(res: Response): Promise<unknown> {
   try {
     return await res.json();
@@ -57,7 +84,7 @@ function LaborReceiptsInner() {
   const projectIds = useMemo(() => parseIdsFromSearch(sp), [sp]);
   const isBatch = projectIds.length > 1;
 
-  const [receipts, setReceipts] = useState<LaborReceiptExport[]>([]);
+  const [receipts, setReceipts] = useState<LaborReceiptBatchExport[]>([]);
   const [loadErrors, setLoadErrors] = useState<Array<{ 專案ID: string; error: string }>>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -108,7 +135,7 @@ function LaborReceiptsInner() {
       const data = (await safeResJson(res)) as {
         ok?: boolean;
         error?: string;
-        receipts?: LaborReceiptExport[];
+        receipts?: LaborReceiptBatchExport[];
         errors?: Array<{ 專案ID: string; error: string }>;
       };
       if (!res.ok || !data.ok) {
@@ -117,7 +144,7 @@ function LaborReceiptsInner() {
         setActiveReceipt(null);
         return;
       }
-      const list = Array.isArray(data.receipts) ? data.receipts : [];
+      const list = dedupeLaborReceipts(Array.isArray(data.receipts) ? data.receipts : []);
       setReceipts(list);
       setLoadErrors(Array.isArray(data.errors) ? data.errors : []);
       setActiveReceipt(list[0] ?? null);
@@ -191,7 +218,7 @@ function LaborReceiptsInner() {
         setBatchProgress({
           done: i,
           total: receipts.length,
-          current: `整理第 ${i + 1} 筆：${r.KOL名稱} · ${r.專案名稱}`,
+          current: `整理第 ${i + 1} 份：${r.KOL名稱} · ${r.專案名稱}`,
         });
         try {
           setActiveReceipt(r);
@@ -200,7 +227,7 @@ function LaborReceiptsInner() {
           const added = await appendLaborReceiptPages(pdf, printRootRef.current, hasPages);
           if (added === 0) throw new Error("沒有可放入的頁面");
           hasPages = true;
-          included.push(r.專案ID);
+          included.push(...coveredProjectIds(r));
         } catch (e) {
           failed.push(`${r.專案ID}：${e instanceof Error ? e.message : "失敗"}`);
         }
@@ -213,15 +240,15 @@ function LaborReceiptsInner() {
         total: receipts.length,
         current: "正在下載同一份 PDF",
       });
-      pdf.save(laborReceiptBatchPdfFilename(included.length));
+      pdf.save(laborReceiptBatchPdfFilename(projectIds.length));
       await markLaborDownloaded(included);
       setBatchProgress({
         done: receipts.length,
         total: receipts.length,
-        current: `完成，${included.length} 筆在同一份 PDF`,
+        current: `完成，${receipts.length} 份在同一份 PDF`,
       });
       if (failed.length > 0) {
-        setExportError(`同一份 PDF 已下載 ${included.length} 筆。略過：${failed.join("；")}`);
+        setExportError(`同一份 PDF 已下載 ${receipts.length - failed.length} 份。略過：${failed.join("；")}`);
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "PDF 下載失敗";
@@ -271,11 +298,13 @@ function LaborReceiptsInner() {
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-base font-bold">
-              {isBatch ? `批次勞務報酬收據（${receipts.length || projectIds.length} 筆）` : "勞務報酬收據"}
+              {isBatch ? `批次勞務報酬收據（${projectIds.length} 個專案）` : "勞務報酬收據"}
             </h1>
             {isBatch ? (
               <p className="text-xs text-stone-500">
-                {receipts.length || projectIds.length} 筆勞報排進同一份 PDF
+                {receipts.length > 0
+                  ? `${receipts.length} 份勞報排進同一份 PDF，同一請款批次只放一次`
+                  : `${projectIds.length} 個專案的勞報排進同一份 PDF`}
               </p>
             ) : activeReceipt ? (
               <p className="text-xs text-stone-500">
