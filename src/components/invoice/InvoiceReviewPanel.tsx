@@ -163,7 +163,7 @@ export function InvoiceReviewPanel({ canReview, reloadToken = 0 }: { canReview: 
         </p>
       ) : null}
       {issueLive ? (
-        <p className="mb-3 text-xs text-stone-500">開立完成後會寄信給專案上的專案負責人、主管和開案的人。同一人只寄一封。</p>
+        <p className="mb-3 text-xs text-stone-500">開立完成後會寄信給申請開立的人；有綁專案時也會寄給專案負責人、主管和開案的人。同一信箱只寄一封。</p>
       ) : null}
       {notice ? (
         <div

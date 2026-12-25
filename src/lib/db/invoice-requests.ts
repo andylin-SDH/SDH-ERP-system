@@ -450,56 +450,80 @@ async function projectOpenerName(projectId: string, project: { 執行管理員?:
   return text(project?.執行管理員) || text(project?.主管) || text(project?.專案開發人);
 }
 
-/** 開立已完成才呼叫。寄給專案負責人、主管和開案的人，同一人只寄一封。寄信失敗不影響已開立的發票。 */
+/** 開立已完成才呼叫。寄給申請開立的人；有綁專案時也寄給專案負責人、主管和開案的人。同一信箱只寄一封。寄信失敗不影響已開立的發票。 */
 export async function notifyInvoiceApplicant(row: InvoiceRequestRow): Promise<string> {
-  if (!row.專案ID.trim()) return "已開立。這筆沒有對應專案，未寄通知。";
-  const { data } = await onlyActive(
-    getSupabase()
-      .from("大總表")
-      .select("專案名稱,執行管理員,直屬主管,主管,專案開發人")
-      .eq("專案ID", row.專案ID)
-  ).maybeSingle();
-  const project = data as { 專案名稱?: string; 執行管理員?: string; 直屬主管?: string; 主管?: string; 專案開發人?: string } | null;
-  const projectName = text(project?.專案名稱);
-  const people = new Map<string, { name: string; roles: string[] }>();
-  const addPerson = (name: string, role: string) => {
-    const display = name.trim();
+  const projectId = row.專案ID.trim();
+  let projectName = "";
+  const people = new Map<string, { name: string; roles: string[]; email: string }>();
+  const addPerson = (name: string, role: string, email = "") => {
+    const display = name.trim() || email.trim();
     if (!display) return;
     const key = display.toLowerCase();
-    const current = people.get(key) ?? { name: display, roles: [] };
+    const current = people.get(key) ?? { name: display, roles: [], email: "" };
     if (!current.roles.includes(role)) current.roles.push(role);
+    if (!current.email && email.trim()) current.email = email.trim();
     people.set(key, current);
   };
-  addPerson(text(project?.執行管理員), "專案負責人");
-  addPerson(text(project?.直屬主管) || text(project?.主管), "主管");
-  addPerson(await projectOpenerName(row.專案ID, project), "開案的人");
-  // 舊案人員欄全空時，至少寄給送審開立的人
-  if (people.size === 0) addPerson(text(row.申請人) || text(row.申請人Email), "申請開立的人");
-  if (people.size === 0) return "已開立。這個專案沒有填專案負責人、主管或開案的人，未寄通知。";
+
+  addPerson(text(row.申請人) || text(row.申請人Email), "申請開立的人", text(row.申請人Email));
+
+  if (projectId) {
+    const { data } = await onlyActive(
+      getSupabase()
+        .from("大總表")
+        .select("專案名稱,執行管理員,直屬主管,主管,專案開發人")
+        .eq("專案ID", projectId)
+    ).maybeSingle();
+    const project = data as { 專案名稱?: string; 執行管理員?: string; 直屬主管?: string; 主管?: string; 專案開發人?: string } | null;
+    projectName = text(project?.專案名稱);
+    addPerson(text(project?.執行管理員), "專案負責人");
+    addPerson(text(project?.直屬主管) || text(project?.主管), "主管");
+    addPerson(await projectOpenerName(projectId, project), "開案的人");
+  }
+
+  if (people.size === 0) return "已開立。沒有可通知的申請人，未寄通知。";
 
   const sent: string[] = [];
   const missed: string[] = [];
-  for (const { name, roles } of people.values()) {
+  const recipients = new Map<string, { name: string; labels: string[]; to: string }>();
+  for (const { name, roles, email } of people.values()) {
     const label = `${roles.join("／")} ${name}`;
     try {
-      const to = (await getEmailByNameOrEmail(name))?.trim() ?? "";
+      const direct = email.trim();
+      const to = canEmailApplicant(direct)
+        ? direct
+        : ((await getEmailByNameOrEmail(direct || name))?.trim() ?? "");
       if (!canEmailApplicant(to)) {
         missed.push(`${label} 沒有對到可寄送的帳號信箱`);
         continue;
       }
+      const key = to.toLowerCase();
+      const current = recipients.get(key) ?? { name, labels: [], to };
+      if (!current.labels.includes(label)) current.labels.push(label);
+      recipients.set(key, current);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "寄信失敗";
+      console.error("notifyInvoiceApplicant", error);
+      missed.push(`${label} 沒有寄出：${message}`);
+    }
+  }
+
+  for (const recipient of recipients.values()) {
+    const label = recipient.labels.join("、");
+    try {
       const result = await sendInvoiceIssuedEmail({
-        to,
-        applicantName: name,
+        to: recipient.to,
+        applicantName: recipient.name,
         invoiceNumber: row.發票號碼,
         invoiceDate: row.發票日期,
         buyerName: row.買受人名稱,
         totalAmount: row.發票總金額,
-        projectId: row.專案ID,
+        projectId,
         projectName,
         reviewer: row.審核人,
       });
       if (!result.ok) missed.push(`${label} 沒有寄出：${result.error || "寄信失敗"}`);
-      else sent.push(`${label}（${to}）`);
+      else sent.push(`${label}（${recipient.to}）`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "寄信失敗";
       console.error("notifyInvoiceApplicant", error);
